@@ -545,9 +545,11 @@ mod tests {
             ids,
             [
                 "amp",
+                "antigravity",
                 "claude",
                 "codex",
                 "devin",
+                "dsh",
                 "factory",
                 "grok",
                 "kimi",

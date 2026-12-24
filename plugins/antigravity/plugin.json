@@ -6,6 +6,12 @@
   "entry": "plugin.js",
   "icon": "icon.svg",
   "brandColor": "#4285F4",
+  "wsl": {
+    "login": [
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      "~/.gemini/antigravity-cli/antigravity-oauth-token"
+    ]
+  },
   "lines": [
     { "type": "progress", "label": "Session", "scope": "overview", "primaryOrder": 1 },
     { "type": "progress", "label": "Weekly", "scope": "overview", "period": "weekly" },

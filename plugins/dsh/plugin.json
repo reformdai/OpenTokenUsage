@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "dsh",
+  "name": "DSH",
+  "version": "0.0.1",
+  "entry": "plugin.js",
+  "icon": "icon.svg",
+  "brandColor": "#4D6BFE",
+  "links": [
+    { "label": "Usage dashboard", "url": "https://platform.deepseek.com/usage" }
+  ],
+  "wsl": {
+    "login": [
+      "~/.dsh/.credentials.yaml",
+      "~/.dsh/.env",
+      "~/.dsh/storages/session_projcache/sessions",
+      "~/.dsh/.anonymous-user-id"
+    ]
+  },
+  "lines": [
+    { "type": "text", "label": "Today", "scope": "overview" },
+    { "type": "text", "label": "Yesterday", "scope": "overview" },
+    { "type": "text", "label": "Last 30 Days", "scope": "overview" },
+    { "type": "text", "label": "Balance", "scope": "overview" },
+    { "type": "text", "label": "Cache Hit Rate", "scope": "detail" },
+    { "type": "barChart", "label": "Usage Trend", "scope": "detail" }
+  ]
+}

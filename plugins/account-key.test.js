@@ -5,8 +5,10 @@ import { makeCtx } from "./test-helpers.js"
 const plugins = {}
 // Nine cold plugin transforms in one hook: give it the suite's 20 s test budget (vite.config.ts), not the 10 s hook default.
 beforeAll(async () => {
+  await import("./antigravity/plugin.js"); plugins.antigravity = globalThis.__openusage_plugin
   await import("./claude/plugin.js"); plugins.claude = globalThis.__openusage_plugin
   await import("./codex/plugin.js"); plugins.codex = globalThis.__openusage_plugin
+  await import("./dsh/plugin.js"); plugins.dsh = globalThis.__openusage_plugin
   await import("./opencode-go/plugin.js"); plugins.opencode = globalThis.__openusage_plugin
   await import("./amp/plugin.js"); plugins.amp = globalThis.__openusage_plugin
   await import("./grok/plugin.js"); plugins.grok = globalThis.__openusage_plugin
@@ -92,5 +94,20 @@ describe("accountKey", () => {
   it("devin: the CLI's API key", () => {
     const ctx = withFile("~/.local/share/devin/credentials.toml", 'windsurf_api_key = "devin-1"\n')
     expect(plugins.devin.accountKey(ctx)).toBe("devin-1")
+  })
+
+  it("antigravity: the agy login email from the Linux/WSL token file", () => {
+    const ctx = withFile("~/.gemini/antigravity-cli/antigravity-oauth-token-unified", {
+      token: { access_token: "ya29.a", refresh_token: "1//r" },
+      id_token_email: "User@Example.com",
+    })
+    expect(plugins.antigravity.accountKey(ctx)).toBe("user@example.com")
+    expect(ctx.host.http.request).not.toHaveBeenCalled()
+  })
+
+  it("dsh: the harness home's anonymous user id", () => {
+    const ctx = withFile("~/.dsh/.anonymous-user-id", "11111111-2222-3333-4444-555555555555\n")
+    expect(plugins.dsh.accountKey(ctx)).toBe("11111111-2222-3333-4444-555555555555")
+    expect(ctx.host.http.request).not.toHaveBeenCalled()
   })
 })

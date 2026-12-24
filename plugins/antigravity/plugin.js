@@ -6,6 +6,11 @@
   ]
   var AGY_KEYCHAIN_SERVICE = "gemini"
   var AGY_KEYCHAIN_ACCOUNT = "antigravity"
+  // Linux/WSL agy keeps its Go oauth2.Token JSON under ~/.gemini/antigravity-cli/ instead of a keychain.
+  var AGY_TOKEN_FILES = [
+    "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+    "~/.gemini/antigravity-cli/antigravity-oauth-token",
+  ]
   // Production first for the plan and the per-model lists; the quota summary asks daily first
   // (requestQuotaSummaries).
   var CLOUD_CODE_URLS = [
@@ -329,6 +334,7 @@
         accessToken: extractTokenFromObject(parsed, ACCESS_TOKEN_KEYS),
         refreshToken: extractTokenFromObject(parsed, ["refresh_token", "refreshToken"]),
         expirySeconds: Number.isFinite(expiryMs) ? Math.floor(expiryMs / 1000) : null,
+        email: extractTokenFromObject(parsed, ["id_token_email", "email"]),
       }
       return tokens.accessToken || tokens.refreshToken ? tokens : null
     }
@@ -340,7 +346,12 @@
     return { accessToken: text }
   }
 
+  function isWslCopy(ctx) {
+    return /(?:^|[\\/])[a-z0-9-]+-wsl-[0-9a-f]{8}$/.test(String((ctx.app && ctx.app.pluginDataDir) || ""))
+  }
+
   function loadAgyKeychainToken(ctx) {
+    if (isWslCopy(ctx)) return null
     if (!ctx.host.keychain || typeof ctx.host.keychain.readGenericPassword !== "function") {
       return null
     }
@@ -351,6 +362,40 @@
       ctx.host.log.info("agy keychain read failed: " + String(e))
       return null
     }
+  }
+
+  function loadAgyFileTokens(ctx) {
+    var candidates = []
+    for (var i = 0; i < AGY_TOKEN_FILES.length; i++) {
+      var path = AGY_TOKEN_FILES[i]
+      try {
+        if (!ctx.host.fs.exists(path)) continue
+        var raw = ctx.host.fs.readText(path)
+        var tokens = extractAgyTokens(ctx, raw)
+        if (tokens) candidates.push(tokens)
+      } catch (e) {
+        ctx.host.log.warn("failed to read agy token file " + path + ": " + String(e))
+      }
+    }
+    return candidates
+  }
+
+  function loadAgyTokenCandidates(ctx) {
+    var candidates = []
+    var keychain = loadAgyKeychainToken(ctx)
+    if (keychain) candidates.push(keychain)
+    var fileTokens = loadAgyFileTokens(ctx)
+    for (var i = 0; i < fileTokens.length; i++) {
+      var item = fileTokens[i]
+      var duplicate = candidates.some(function (existing) {
+        return (
+          (item.refreshToken && existing.refreshToken === item.refreshToken) ||
+          (!item.refreshToken && !existing.refreshToken && item.accessToken === existing.accessToken)
+        )
+      })
+      if (!duplicate) candidates.push(item)
+    }
+    return candidates
   }
 
   // --- LS discovery ---
@@ -1055,10 +1100,12 @@
   }
 
   function probeLs(ctx) {
+    if (isWslCopy(ctx)) return null
     return probeDiscovery(ctx, discoverLs(ctx))
   }
 
   function probeAgyLs(ctx) {
+    if (isWslCopy(ctx)) return null
     return probeDiscovery(ctx, discoverAgyLs(ctx))
   }
 
@@ -1156,28 +1203,52 @@
     var sqliteRefused = (ccResult && ccResult._authFailed) ||
       (!refreshWorked && (sawAuthFailure || (refreshRefused && !refreshUnchecked) || (tokens.length === 0 && refreshTokens.length === 0)))
 
+    var agyCandidates = []
     var agyRefused = false
+    var agyUnchecked = false
     if (!ccResult || ccResult._authFailed) {
-      var agy = loadAgyKeychainToken(ctx)
-      if (agy) {
-        var agyResult = probeAgyKeychain(ctx, agy, nowSec)
+      agyCandidates = loadAgyTokenCandidates(ctx)
+      for (var j = 0; j < agyCandidates.length; j++) {
+        var agyResult = probeAgyKeychain(ctx, agyCandidates[j], nowSec)
         if (agyResult && !agyResult._authFailed) return agyResult
-        agyRefused = Boolean(agyResult)
+        if (agyResult && agyResult._authFailed) agyRefused = true
+        else agyUnchecked = true
       }
     }
+    var allAgyRefused = agyCandidates.length > 0 && agyRefused && !agyUnchecked
 
     if (ccResult && !ccResult._authFailed) return ccResult
 
     // LOGIN_MESSAGE says no login was found; a saved one, even expired, is the user's, and a new install
     // shows its card (use-provider-detection.ts).
-    if (dbTokenCandidates.length === 0 && !agy) throw LOGIN_MESSAGE
+    if (dbTokenCandidates.length === 0 && agyCandidates.length === 0) throw LOGIN_MESSAGE
     // "Session expired" asks the user to sign in again (useLoginRecovery), so every login found must be
     // refused; one that couldn't be checked (network, 5xx, even after a refresh) makes it "unavailable".
-    if ((dbTokenCandidates.length === 0 || sqliteRefused) && (!agy || agyRefused)) {
+    if ((dbTokenCandidates.length === 0 || sqliteRefused) && (agyCandidates.length === 0 || allAgyRefused)) {
       throw "Session expired. Run `agy` to log in again."
     }
     throw "Antigravity quota data unavailable. Try again later."
   }
 
-  globalThis.__openusage_plugin = { id: "antigravity", probe: probe }
+  // Who is signed in, for the WSL same-account check (wsl.rs): the agy account email (so a
+  // Windows agy keychain login and a WSL agy file login for the same Google account share one
+  // card), else its refresh/access token, else the IDE's SQLite OAuth token. Local only.
+  function accountKey(ctx) {
+    var agyCandidates = loadAgyTokenCandidates(ctx)
+    for (var i = 0; i < agyCandidates.length; i++) {
+      var agy = agyCandidates[i]
+      if (agy.email) return agy.email.toLowerCase()
+      if (agy.refreshToken) return agy.refreshToken
+      if (agy.accessToken) return agy.accessToken
+    }
+    var dbCandidates = loadOAuthTokenCandidates(ctx)
+    for (var j = 0; j < dbCandidates.length; j++) {
+      var db = dbCandidates[j]
+      if (db.refreshToken) return db.refreshToken
+      if (db.accessToken) return db.accessToken
+    }
+    return null
+  }
+
+  globalThis.__openusage_plugin = { id: "antigravity", probe: probe, accountKey: accountKey }
 })()

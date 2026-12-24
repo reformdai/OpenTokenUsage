@@ -9,7 +9,7 @@ Antigravity is built on Codeium/Windsurf-derived infrastructure and uses the sam
 - **Vendor:** Google (internal codename "Jetski")
 - **Protocol:** Connect RPC v1 (JSON over HTTP) on local language server
 - **Service:** `exa.language_server_pb.LanguageServerService`
-- **Auth:** CSRF token from app/IDE process args; Google OAuth tokens from SQLite; `agy` token from macOS Keychain
+- **Auth:** CSRF token from app/IDE process args; Google OAuth tokens from SQLite; `agy` token from Credential Manager or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (Linux/WSL)
 - **Quota:** fraction (0.0–1.0, where 1.0 = 100% remaining)
 - **Quota window:** 5 hours
 - **Timestamps:** ISO 8601
@@ -239,9 +239,11 @@ Base URLs tried in order for everything but the summary (the first that answers 
 1. `https://cloudcode-pa.googleapis.com`
 2. `https://daily-cloudcode-pa.googleapis.com`
 
-### agy keychain fallback
+### agy keychain and Linux/WSL token file fallback
 
-`agy` stores its auth in the macOS Keychain under service `gemini`, account `antigravity`. OpenUsage reads that exact account only; it does not use legacy Gemini CLI files.
+`agy` stores its auth in Credential Manager under service `gemini`, account `antigravity`, and on Linux/WSL in `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (falling back to `~/.gemini/antigravity-cli/antigravity-oauth-token`). Both use the same Go `oauth2.Token` JSON payload (`{ token: { access_token, refresh_token, expiry }, id_token_email, … }`). OpenTokenUsage reads those exact sources only; it does not use legacy Gemini CLI files.
+
+Inside a running WSL distro, `wsl.rs` detects those files under the Linux home and spawns an `Antigravity · WSL` card isolated from Windows' language server and Credential Manager, deduplicating against any Windows `agy` login by `id_token_email`.
 
 For `agy`, OpenUsage calls:
 

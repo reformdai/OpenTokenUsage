@@ -136,6 +136,9 @@ const FIXTURES: [string, PluginErrorKey][] = [
   // deepseek
   ["No DEEPSEEK_API_KEY found. Set up environment variable first.", "envKeyNotFound"],
   ["API key invalid. Check your DeepSeek API key.", "apiKeyInvalid"],
+  // dsh
+  ["DSH not installed. Install DSH to get started.", "notInstalled"],
+  ["DSH session expired. Open DSH and sign in again.", "productSessionExpiredOpenApp"],
   // synthetic
   [
     "Synthetic API key not found. Set SYNTHETIC_API_KEY or add key to ~/.pi/agent/auth.json",

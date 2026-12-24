@@ -474,7 +474,9 @@ fn redact_body(body: &str) -> String {
         "real_name",
         "phone",
         "mobile",
+        "mobile_number",
         "telephone",
+        "id_token_email",
         "wechat",
         "qq",
         "notes",
@@ -777,6 +779,7 @@ pub(crate) fn inject_host_api_with_deadline<'js>(
 
     let home = account.and_then(|account| account.home.clone());
     let isolated_env = account.is_some_and(|account| account.isolated_env);
+    let isolated_host = home.is_some();
     let host = Object::new(ctx.clone())?;
     inject_log(ctx, &host, plugin_id)?;
     inject_fs(ctx, &host, home.clone())?;
@@ -797,7 +800,7 @@ pub(crate) fn inject_host_api_with_deadline<'js>(
         balance_env,
     )?;
     inject_http(ctx, &host, plugin_id, deadline)?;
-    inject_keychain(ctx, &host, plugin_id)?;
+    inject_keychain(ctx, &host, plugin_id, isolated_host)?;
     inject_sqlite(ctx, &host, home.clone())?;
     let cursor_id = account
         .map(|account| account.base_id.as_str())
@@ -809,7 +812,7 @@ pub(crate) fn inject_host_api_with_deadline<'js>(
     if account.is_none() && plugin_id == "claude" {
         inject_claude_desktop(ctx, &host)?;
     }
-    inject_ls(ctx, &host, plugin_id)?;
+    inject_ls(ctx, &host, plugin_id, isolated_host)?;
     // An account copy reads the same kind of local logs as its base plugin (from its own home). A
     // WSL copy reads none: its logs live in WSL, far too slow to scan over \\wsl.localhost.
     let ccusage_id = account.map_or(plugin_id, |account| account.base_id.as_str());
@@ -1756,7 +1759,12 @@ fn powershell(script: &str) -> std::io::Result<std::process::Output> {
     powershell_with_timeout(script, POWERSHELL_TIMEOUT)
 }
 
-fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquickjs::Result<()> {
+fn inject_ls<'js>(
+    ctx: &Ctx<'js>,
+    host: &Object<'js>,
+    plugin_id: &str,
+    isolated_host: bool,
+) -> rquickjs::Result<()> {
     let ls_obj = Object::new(ctx.clone())?;
     let pid = plugin_id.to_string();
 
@@ -1765,6 +1773,9 @@ fn inject_ls<'js>(ctx: &Ctx<'js>, host: &Object<'js>, plugin_id: &str) -> rquick
         Function::new(
             ctx.clone(),
             move |ctx_inner: Ctx<'_>, opts_json: String| -> rquickjs::Result<String> {
+                if isolated_host {
+                    return Ok("null".to_string());
+                }
                 let opts: LsDiscoverOpts = serde_json::from_str(&opts_json).map_err(|e| {
                     Exception::throw_message(&ctx_inner, &format!("invalid discover opts: {}", e))
                 })?;
@@ -3219,6 +3230,7 @@ fn inject_keychain<'js>(
     ctx: &Ctx<'js>,
     host: &Object<'js>,
     _plugin_id: &str,
+    isolated_host: bool,
 ) -> rquickjs::Result<()> {
     const UNSUPPORTED: &str = "keychain API is only supported on macOS";
     let keychain_obj = Object::new(ctx.clone())?;
@@ -3226,10 +3238,16 @@ fn inject_keychain<'js>(
         "readGenericPassword",
         Function::new(
             ctx.clone(),
-            |ctx_inner: Ctx<'_>,
-             service: String,
-             account: Rest<Option<String>>|
-             -> rquickjs::Result<String> {
+            move |ctx_inner: Ctx<'_>,
+                  service: String,
+                  account: Rest<Option<String>>|
+                  -> rquickjs::Result<String> {
+                if isolated_host {
+                    return Err(Exception::throw_message(
+                        &ctx_inner,
+                        "keychain item not found",
+                    ));
+                }
                 match account.0.into_iter().next().flatten() {
                     Some(account) => read_windows_credential(&service, &account).ok_or_else(|| {
                         Exception::throw_message(&ctx_inner, "keychain item not found")
@@ -3243,8 +3261,8 @@ fn inject_keychain<'js>(
         "listGenericPasswordTargets",
         Function::new(
             ctx.clone(),
-            |_ctx_inner: Ctx<'_>, filter: String| -> rquickjs::Result<String> {
-                if !is_allowed_credential_filter(&filter) {
+            move |_ctx_inner: Ctx<'_>, filter: String| -> rquickjs::Result<String> {
+                if isolated_host || !is_allowed_credential_filter(&filter) {
                     return Ok("[]".to_string());
                 }
                 Ok(
@@ -4812,6 +4830,29 @@ mod tests {
     }
 
     #[test]
+    fn redact_body_preserves_dsh_wallet_summary_and_redacts_identity_fields() {
+        let summary = r#"{"code":0,"data":{"biz_code":0,"biz_data":{"normal_wallets":[{"currency":"CNY","balance":"12.50"}],"bonus_wallets":[{"currency":"USD","balance":"5.00"}]}}}"#;
+        assert_eq!(
+            redact_body(summary),
+            summary,
+            "dsh wallet summary fields must pass through unredacted"
+        );
+        let sensitive = r#"{"email":"alice@example.com","mobile_number":"13800138000","id_token_email":"alice@gmail.com","token":"dsh_secret_token_12345"}"#;
+        let redacted = redact_body(sensitive);
+        for secret in [
+            "alice@example.com",
+            "13800138000",
+            "alice@gmail.com",
+            "dsh_secret_token_12345",
+        ] {
+            assert!(
+                !redacted.contains(secret),
+                "dsh/agy identity field {secret} leaked in {redacted}"
+            );
+        }
+    }
+
+    #[test]
     fn ccusage_runner_order_matches_expected_priority() {
         assert_eq!(
             ccusage_runner_order(),
@@ -5999,6 +6040,7 @@ wait
             )
             .expect("inject host api");
             patch_ccusage_wrapper(&ctx).expect("ccusage wrapper");
+            patch_ls_wrapper(&ctx).expect("ls wrapper");
             let config_dir: Option<String> = ctx
                 .eval(r#"__openusage_ctx.host.env.get("CLAUDE_CONFIG_DIR")"#)
                 .expect("env");
@@ -6007,6 +6049,21 @@ wait
                 .eval(r#"__openusage_ctx.host.ccusage.query({}).status"#)
                 .expect("ccusage");
             assert_eq!(status, "no_runner");
+            let ls: Option<String> = ctx
+                .eval(r#"__openusage_ctx.host.ls.discover({ processName: "agy", markers: [], csrfFlag: "" })"#)
+                .expect("ls");
+            assert_eq!(ls, None, "WSL copy must not discover Windows processes");
+            let targets: String = ctx
+                .eval(r#"__openusage_ctx.host.keychain.listGenericPasswordTargets("*")"#)
+                .expect("keychain targets");
+            assert_eq!(targets, "[]", "WSL copy must not list Windows credentials");
+            let read_err: String = ctx
+                .eval(r#"(function() { try { __openusage_ctx.host.keychain.readGenericPassword("gemini", "antigravity"); return ""; } catch (e) { return String(e); } })()"#)
+                .expect("keychain read");
+            assert!(
+                read_err.contains("keychain item not found"),
+                "WSL copy must not read Windows credentials, got: {read_err}"
+            );
         });
     }
 

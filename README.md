@@ -5,7 +5,7 @@
 # OpenTokenUsage
 
 A free, open-source Windows&nbsp;11 tray app that tracks your limits and spend<br>
-on Claude Code, Codex, Cursor, Copilot and 21 more AI coding tools.
+on Claude Code, Codex, Cursor, Copilot and 22 more AI coding tools.
 
 [![WinGet](https://img.shields.io/winget/v/PowerUserZ.OpenTokenUsage?style=flat-square&label=winget&color=0078D4&labelColor=202020)](https://github.com/PowerUserZ/OpenTokenUsage/releases/latest)
 [![Downloads](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PowerUserZ/PowerUserZ/output/otu-downloads.json&style=flat-square&color=0078D4&labelColor=202020)](https://github.com/PowerUserZ/OpenTokenUsage/releases)
@@ -155,6 +155,7 @@ Smart polls reuse successful local token-history scans for up to 15 minutes; man
 - [**Cursor**](docs/providers/cursor.md) / credits, total usage, requests, auto usage, API usage, Grok Bot, on-demand, bonus spend, CLI auth
 - [**DeepSeek**](docs/providers/deepseek.md) / API balance
 - [**Devin**](docs/providers/devin.md) / weekly and daily quota, extra usage
+- [**DSH**](docs/providers/dsh.md) / local token usage (today, yesterday, 30 days, models) and optional DeepSeek account/API balance
 - [**Factory / Droid**](docs/providers/factory.md) / session, weekly, monthly limits
 - [**Grok**](docs/providers/grok.md) / weekly limit, credits used, pay-as-you-go cap
 - [**JetBrains AI Assistant**](docs/providers/jetbrains-ai-assistant.md) / quota, remaining

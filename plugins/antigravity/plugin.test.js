@@ -2710,4 +2710,161 @@ describe("antigravity plugin", () => {
     expect(planCalls).toHaveLength(1)
     expect(planCalls[0].timeoutMs).toBeLessThanOrEqual(5000)
   })
+
+  it("reads the Linux/WSL agy unified OAuth token file and refreshes when expired", async () => {
+    const ctx = makeCtx()
+    setupSqliteMock(ctx, null)
+    ctx.host.ls.discover.mockReturnValue(null)
+    ctx.host.keychain.readGenericPassword.mockImplementation(() => {
+      throw new Error("keychain item not found")
+    })
+    ctx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      JSON.stringify({
+        token: {
+          access_token: "ya29.wsl-expired",
+          token_type: "Bearer",
+          refresh_token: "1//wsl-refresh",
+          expiry: new Date(Date.now() - 3600000).toISOString().replace("Z", "123456+08:00"),
+        },
+        auth_method: "consumer",
+        unified: true,
+        id_token_email: "Alice@Example.com",
+      })
+    )
+
+    let refreshes = 0
+    ctx.host.http.request.mockImplementation((opts) => {
+      const url = String(opts.url)
+      if (url.includes("oauth2.googleapis.com")) {
+        refreshes += 1
+        expect(opts.bodyText).toContain("refresh_token=" + encodeURIComponent("1//wsl-refresh"))
+        return { status: 200, bodyText: JSON.stringify({ access_token: "ya29.wsl-fresh", expires_in: 3600 }) }
+      }
+      expect(opts.headers.Authorization).toBe("Bearer ya29.wsl-fresh")
+      if (url.includes("loadCodeAssist")) return { status: 200, bodyText: JSON.stringify(makeAgyLoadResponse()) }
+      if (url.includes("retrieveUserQuotaSummary")) return { status: 200, bodyText: JSON.stringify(makeQuotaSummaryPayload()) }
+      return { status: 500, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+
+    expect(refreshes).toBe(1)
+    expect(result.plan).toBe("Google AI Pro")
+    expect(result.lines.map((l) => l.label)).toEqual(["Session", "Weekly", "Claude", "Claude Weekly"])
+    expect(result.lines.map((l) => l.used)).toEqual([25, 10, 60, 0])
+  })
+
+  it("reads the non-unified agy OAuth token file when unified is absent", async () => {
+    const ctx = makeCtx()
+    setupSqliteMock(ctx, null)
+    ctx.host.ls.discover.mockReturnValue(null)
+    ctx.host.keychain.readGenericPassword.mockImplementation(() => {
+      throw new Error("keychain item not found")
+    })
+    ctx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token",
+      JSON.stringify({
+        token: {
+          access_token: "ya29.wsl-legacy",
+          token_type: "Bearer",
+          expiry: new Date(Date.now() + 3600000).toISOString(),
+        },
+      })
+    )
+
+    ctx.host.http.request.mockImplementation((opts) => {
+      const url = String(opts.url)
+      expect(opts.headers.Authorization).toBe("Bearer ya29.wsl-legacy")
+      if (url.includes("loadCodeAssist")) return { status: 200, bodyText: JSON.stringify(makeAgyLoadResponse()) }
+      if (url.includes("retrieveUserQuotaSummary")) return { status: 200, bodyText: JSON.stringify(makeQuotaSummaryPayload()) }
+      return { status: 500, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+    expect(result.lines.map((l) => l.used)).toEqual([25, 10, 60, 0])
+  })
+
+  it("reports unavailable instead of expired when one agy source is refused and another hits a transient error", async () => {
+    const ctx = makeCtx()
+    setupSqliteMock(ctx, null)
+    ctx.host.ls.discover.mockReturnValue(null)
+    ctx.host.keychain.readGenericPassword.mockReturnValue(JSON.stringify({
+      token: { access_token: "ya29.bad-keychain" },
+    }))
+    ctx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      JSON.stringify({
+        token: { access_token: "ya29.good-file", expiry: new Date(Date.now() + 3600000).toISOString() },
+      })
+    )
+
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (opts.headers.Authorization === "Bearer ya29.bad-keychain") return { status: 401, bodyText: "" }
+      return { status: 503, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    expect(() => plugin.probe(ctx)).toThrow("Antigravity quota data unavailable. Try again later.")
+  })
+
+  it("accountKey matches Windows keychain and WSL file logins by email without making requests", async () => {
+    const plugin = await loadPlugin()
+
+    const winCtx = makeCtx()
+    winCtx.host.keychain.readGenericPassword.mockReturnValue(JSON.stringify({
+      token: { access_token: "ya29.win", refresh_token: "1//win-r" },
+      id_token_email: "Alice@Example.com",
+    }))
+    const wslCtx = makeCtx()
+    wslCtx.host.keychain.readGenericPassword.mockImplementation(() => {
+      throw new Error("keychain item not found")
+    })
+    wslCtx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      JSON.stringify({
+        token: { access_token: "ya29.wsl", refresh_token: "1//wsl-r" },
+        id_token_email: "alice@example.com",
+      })
+    )
+
+    expect(plugin.accountKey(winCtx)).toBe("alice@example.com")
+    expect(plugin.accountKey(wslCtx)).toBe("alice@example.com")
+    expect(winCtx.host.http.request).not.toHaveBeenCalled()
+    expect(wslCtx.host.http.request).not.toHaveBeenCalled()
+  })
+
+  it("ignores Windows LS and keychain when running as a WSL plugin copy", async () => {
+    const ctx = makeCtx()
+    ctx.app.pluginDataDir = "C:\\Users\\u\\AppData\\Roaming\\com.poweruserz.opentokenusage\\plugins_data\\antigravity-wsl-6802f054"
+    setupSqliteMock(ctx, null)
+    ctx.host.ls.discover.mockReturnValue(makeDiscovery())
+    ctx.host.keychain.readGenericPassword.mockReturnValue(JSON.stringify({
+      token: { access_token: "ya29.win-only" },
+      id_token_email: "win@example.com",
+    }))
+    ctx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      JSON.stringify({
+        token: { access_token: "ya29.wsl-only", expiry: new Date(Date.now() + 3600000).toISOString() },
+        id_token_email: "wsl@example.com",
+      })
+    )
+    ctx.host.http.request.mockImplementation((opts) => {
+      const url = String(opts.url)
+      expect(opts.headers.Authorization).toBe("Bearer ya29.wsl-only")
+      if (url.includes("loadCodeAssist")) return { status: 200, bodyText: JSON.stringify(makeAgyLoadResponse()) }
+      if (url.includes("retrieveUserQuotaSummary")) return { status: 200, bodyText: JSON.stringify(makeQuotaSummaryPayload()) }
+      return { status: 500, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    expect(plugin.accountKey(ctx)).toBe("wsl@example.com")
+    const result = plugin.probe(ctx)
+    expect(ctx.host.ls.discover).not.toHaveBeenCalled()
+    expect(ctx.host.keychain.readGenericPassword).not.toHaveBeenCalled()
+    expect(result.lines.map((l) => l.used)).toEqual([25, 10, 60, 0])
+  })
 })
