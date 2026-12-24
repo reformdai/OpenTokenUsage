@@ -2867,4 +2867,48 @@ describe("antigravity plugin", () => {
     expect(ctx.host.keychain.readGenericPassword).not.toHaveBeenCalled()
     expect(result.lines.map((l) => l.used)).toEqual([25, 10, 60, 0])
   })
+
+  it("parses the Workspace 'All Models' per-model summary format into Session and Claude without duplicating Session", async () => {
+    const ctx = makeCtx()
+    ctx.app.pluginDataDir = "C:\\Users\\u\\AppData\\Roaming\\com.poweruserz.opentokenusage\\plugins_data\\antigravity-wsl-6802f054"
+    ctx.host.fs.writeText(
+      "~/.gemini/antigravity-cli/antigravity-oauth-token-unified",
+      JSON.stringify({
+        token: { access_token: "ya29.ws-token", expiry: new Date(Date.now() + 3600000).toISOString() },
+        id_token_email: "ws@example.com",
+      })
+    )
+    ctx.host.http.request.mockImplementation((opts) => {
+      const url = String(opts.url)
+      if (url.includes("loadCodeAssist")) {
+        return { status: 200, bodyText: JSON.stringify({ isWorkspaceUser: true, allowedTiers: [] }) }
+      }
+      if (url.includes("retrieveUserQuotaSummary")) {
+        return {
+          status: 200,
+          bodyText: JSON.stringify({
+            groups: [
+              {
+                displayName: "All Models",
+                buckets: [
+                  { bucketId: "gemini-4-neon-xhigh", displayName: "Gemini 4 Neon (XHigh)", remainingFraction: 0.7 },
+                  { bucketId: "gemini-4-argon-high", displayName: "Gemini 4 Argon (High)", remainingFraction: 0.1 },
+                  { bucketId: "claude-opus-5-5-high", displayName: "Claude Opus 5.5 (High)", remainingFraction: 0.45 },
+                ],
+              },
+            ],
+          }),
+        }
+      }
+      return { status: 500, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+    expect(result.plan).toBe("Workspace")
+    expect(result.lines.map((l) => [l.label, l.used])).toEqual([
+      ["Session", 30],
+      ["Claude", 55],
+    ])
+  })
 })

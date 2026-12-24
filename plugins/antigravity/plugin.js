@@ -751,6 +751,35 @@
       lines.splice(at, 0, argon)
       break
     }
+
+    // Workspace / newer per-model summary format: a single "All Models" group whose buckets are
+    // individual models rather than the four pooled bucket ids.
+    if (lines.length === 0) {
+      var perModelConfigs = []
+      var seenModel = {}
+      for (var g2 = 0; g2 < groupLists.length; g2++) {
+        var groups2 = groupLists[g2]
+        for (var gi = 0; gi < groups2.length; gi++) {
+          var grp = groups2[gi]
+          if (!grp || grp.displayName !== "All Models" || !Array.isArray(grp.buckets)) continue
+          for (var bi = 0; bi < grp.buckets.length; bi++) {
+            var bkt = grp.buckets[bi]
+            if (!bkt || typeof bkt !== "object" || bkt.disabled === true || !usableFraction(bkt)) continue
+            var key = typeof bkt.bucketId === "string" && bkt.bucketId ? bkt.bucketId : ""
+            if (key && seenModel[key]) continue
+            if (key) seenModel[key] = true
+            var bLabel = (typeof bkt.displayName === "string" && bkt.displayName.trim()) || key
+            if (!bLabel || /image/i.test(bLabel)) continue
+            perModelConfigs.push({
+              label: bLabel,
+              modelId: key || undefined,
+              quotaInfo: { remainingFraction: bkt.remainingFraction, resetTime: bkt.resetTime || undefined },
+            })
+          }
+        }
+      }
+      if (perModelConfigs.length > 0) return buildModelLines(ctx, perModelConfigs)
+    }
     return lines
   }
 
@@ -763,6 +792,9 @@
   // at all gets its Session (Gemini 5h) from those quotas; Gemini's weekly window stays unknown.
   function summaryLacksGemini(bodies, lines) {
     if (lines.length === 0) return false
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].label === SESSION_LABEL) return false
+    }
     for (var b = 0; b < bodies.length; b++) {
       var buckets = sharedBuckets(summaryGroups(bodies[b]) || [])
       for (var j = 0; j < buckets.length; j++) {
@@ -951,6 +983,9 @@
     var currentTier = loadData && loadData.currentTier
     if (currentTier && typeof currentTier.name === "string" && currentTier.name.trim()) {
       return currentTier.name.trim()
+    }
+    if (loadData && loadData.isWorkspaceUser === true) {
+      return "Workspace"
     }
     return null
   }
