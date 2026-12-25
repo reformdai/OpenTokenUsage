@@ -96,12 +96,11 @@ describe("accountKey", () => {
     expect(plugins.devin.accountKey(ctx)).toBe("devin-1")
   })
 
-  it("antigravity: the agy login email from the Linux/WSL token file", () => {
-    const ctx = withFile("~/.gemini/antigravity-cli/antigravity-oauth-token-unified", {
-      token: { access_token: "ya29.a", refresh_token: "1//r" },
-      id_token_email: "User@Example.com",
-    })
-    expect(plugins.antigravity.accountKey(ctx)).toBe("user@example.com")
+  it("antigravity: the agy installation id when signed in, without reading OAuth tokens", () => {
+    const ctx = withFile("~/.gemini/antigravity-cli/installation_id", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n")
+    expect(plugins.antigravity.accountKey(ctx)).toBeNull()
+    ctx.host.fs.writeText("~/.gemini/antigravity-cli/antigravity-oauth-token-unified", "do-not-read")
+    expect(plugins.antigravity.accountKey(ctx)).toBe("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     expect(ctx.host.http.request).not.toHaveBeenCalled()
   })
 
