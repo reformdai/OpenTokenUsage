@@ -1,0 +1,10 @@
+scripts:
+  setup: |
+    #!/usr/bin/env bash
+    if command -v bun >/dev/null 2>&1; then
+      bun install --frozen-lockfile
+    else
+      # Use the cached CI version without making npm resolve this project's overrides.
+      npx --prefix "$HOME" --offline --yes=false -- bun@1.4.2 install --frozen-lockfile
+    fi
+setupAgentStartupPolicy: wait-for-setup
